@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>⚔️ WAR ROOM — Smart Resolutions</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/prop-types@15/prop-types.min.js"></script>
+<script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+<script src="https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<script>
+tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        orange: {
+          400: '#fb923c', 500: '#f97316', 600: '#ea580c',
+          700: '#c2410c', 900: '#7c2d12'
+        },
+        dark: {
+          50: '#f8fafc', 100: '#1e293b', 200: '#0f172a',
+          300: '#020617', 400: '#0a0a0a'
+        }
+      },
+      fontFamily: { sans: ['Inter', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] }
+    }
+  }
+}
+</script>
+<style>
+  * { -webkit-font-smoothing: antialiased; }
+  body { background: #0a0a0a; font-family: 'Inter', sans-serif; }
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: #1a1a1a; }
+  ::-webkit-scrollbar-thumb { background: #f97316; border-radius: 2px; }
+  .glow-orange { box-shadow: 0 0 20px rgba(249,115,22,0.3); }
+  .glow-red { box-shadow: 0 0 20px rgba(239,68,68,0.4); }
+  .card { background: #111111; border: 1px solid #1f1f1f; }
+  .card-hover:hover { border-color: #f97316; transition: border-color 0.2s; }
+  @keyframes pulse-orange { 0%,100%{opacity:1} 50%{opacity:0.5} }
+  @keyframes slide-in { from{transform:translateY(-10px);opacity:0} to{transform:translateY(0);opacity:1} }
+  .slide-in { animation: slide-in 0.3s ease; }
+  .badge-critical { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid rgba(239,68,68,0.3); }
+  .badge-warning { background: rgba(234,179,8,0.15); color: #eab308; border: 1px solid rgba(234,179,8,0.3); }
+  .badge-info { background: rgba(59,130,246,0.15); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); }
+  .badge-success { background: rgba(34,197,94,0.15); color: #22c55e; border: 1px solid rgba(34,197,94,0.3); }
+  .btn-approve { background: linear-gradient(135deg, #22c55e, #16a34a); }
+  .btn-approve:hover { background: linear-gradient(135deg, #16a34a, #15803d); }
+  .btn-reject { background: linear-gradient(135deg, #ef4444, #dc2626); }
+  .btn-reject:hover { background: linear-gradient(135deg, #dc2626, #b91c1c); }
+  .btn-orange { background: linear-gradient(135deg, #f97316, #ea580c); }
+  .btn-orange:hover { background: linear-gradient(135deg, #ea580c, #c2410c); }
+  .metric-up { color: #22c55e; }
+  .metric-down { color: #ef4444; }
+  .tab-active { background: #f97316; color: white; }
+  .tab-inactive { color: #6b7280; }
+  .tab-inactive:hover { color: #d1d5db; }
+  .realtime-dot { width: 8px; height: 8px; background: #22c55e; border-radius: 50%; animation: pulse-orange 2s infinite; }
+  .priority-critical { border-left: 3px solid #ef4444; }
+  .priority-high { border-left: 3px solid #f97316; }
+  .priority-medium { border-left: 3px solid #eab308; }
+  .priority-low { border-left: 3px solid #6b7280; }
+  .recharts-tooltip-wrapper { font-family: 'Inter', sans-serif !important; }
+  .recharts-default-tooltip { background: #111 !important; border: 1px solid #333 !important; border-radius: 8px !important; }
+</style>
+</head>
+<body class="min-h-screen text-gray-100">
+
+<div id="root"></div>
+
+<script>
+const { useState, useEffect, useRef, useCallback } = React;
+const { createClient } = supabase;
+
+// Guard: Recharts must be loaded with PropTypes
+if (typeof Recharts === 'undefined') {
+  console.error('[WAR ROOM] Recharts not loaded — missing prop-types dependency or CDN failure.');
+  document.getElementById('root').innerHTML = '<div style="color:#ef4444;padding:2rem;font-family:monospace;">⚠️ Erro ao carregar Recharts. Verifique a conexão e recarregue.</div>';
+  throw new Error('Recharts not loaded');
+}
+
+const {
+  LineChart, Line, AreaChart, Area, BarChart, Bar,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
+} = Recharts;
+
+// ============================================================
+// CONFIG
+// ============================================================
+const SUPABASE_URL = 'https://sanmpryjkauwiiqdbhjb.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNhbm1wcnlqa2F1d2lpcWRiaGpiIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3Njk2MzMyNCwiZXhwIjoyMDkyNTM5MzI0fQ.0hn23AKIFPtWp9bFr2ejofaO1dub86tVNro79ArxT4k';
+const BOT_TOKEN = '8402172073:AAF2kOIdRY9MDPjBaIF9IZwx7Ba7ebJy-_8';
+const ROBERTO_CHAT_ID = 7508068697;
+const REFRESH_INTERVAL = 30000; // 30s
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ============================================================
+// MOCK DATA (usado quando Supabase não tem dados ainda)
+// ============================================================
+const MOCK = {
+  metrics: {
+    mrr: 12450, signups_today: 7, signups_7d: 42, churn_rate: 1.8,
+    nps: 72, uptime: 99.7, revenue_today: 890, revenue_7d: 5230,
+    active_users: 134, trials: 23, conversions_today: 3, arr: 149400
+  },
+  daily: [
+    { date: 'Seg', mrr: 10200, signups: 4, revenue: 680, engagement: 78 },
+    { date: 'Ter', mrr: 10800, signups: 6, revenue: 790, engagement: 79 },
+    { date: 'Qua', mrr: 11200, signups: 8, revenue: 820, engagement: 80 },
+    { date: 'Qui', mrr: 11500, signups: 5, revenue: 750, engagement: 81 },
+    { date: 'Sex', mrr: 11900, signups: 9, revenue: 850, engagement: 82 },
+    { date: 'Sáb', mrr: 12100, signups: 7, revenue: 870, engagement: 83 },
+    { date: 'Hoje', mrr: 12450, signups: 7, revenue: 890, engagement: 84 },
+  ],
+  decisions: [
+    {
+      id: 'demo-1', title: 'Aumentar budget Google Ads para $1.500/mês',
+      context: 'Campanha atual ($500/mês) está convertendo a 4.2%. CPA: $38, LTV: $420. ROI atual: 11x.',
+      recommendation: 'Aumentar para $1.500 agora. Com CPA validado, cada $1 gera $11. Capturar 25-30 signups/mês extras.',
+      impact: 'Estimativa: +28 signups/mês → +$1.400 MRR em 2 meses',
+      risk: 'Baixo. CPA validado. Pode pausar a qualquer momento.',
+      priority: 'high', category: 'growth', status: 'pending',
+      created_at: new Date(Date.now() - 3600000).toISOString(),
+      agent: 'Jaspion'
+    },
+    {
+      id: 'demo-2', title: 'Lançar plano Anual com 20% desconto',
+      context: '23 trials ativos. 8 estão no D14 sem converter. Plano anual acelera conversão e melhora cashflow.',
+      recommendation: 'Criar plano anual ($997/ano). Enviar oferta para trials D10+. Projeção: 5-6 upgrades.',
+      impact: '+$5.000-6.000 receita imediata + churn 60% menor em anuais',
+      risk: 'Médio. Oferecer só para trials, não clientes ativos.',
+      priority: 'high', category: 'revenue', status: 'pending',
+      created_at: new Date(Date.now() - 7200000).toISOString(),
+      agent: 'Jaspion'
+    }
+  ],
+  alerts: [
+    {
+      id: 'a1', type: 'warning', category: 'churn',
+      title: 'Churn spike — 2 cancelamentos hoje',
+      message: 'Usuários @joao.santos e @maria.silva cancelaram nas últimas 4h. Motivo: "Preço". Ambos no plano $97/mês há 45 dias.',
+      status: 'active', created_at: new Date(Date.now() - 14400000).toISOString()
+    },
+    {
+      id: 'a2', type: 'info', category: 'conversion',
+      title: 'Trial D14 sem converter — 3 usuários',
+      message: '3 usuários chegaram ao D14 de trial sem converter. Jaspion recomenda sequência de resgate automático.',
+      status: 'active', created_at: new Date(Date.now() - 21600000).toISOString()
+    }
+  ],
+  recommendations: [
+    {
+      id: 'r1', title: 'Sequência de resgate para trials D14+',
+      body: 'Enviar email personalizado + oferta 20% desconto no D14. Implementar em 1h com GHL automation.',
+      impact: '+2-3 conversões/semana (+$200-300 MRR)', effort: 'low', priority: 1, category: 'conversion'
+    },
+    {
+      id: 'r2', title: 'NPS survey no D7 do onboarding',
+      body: 'Usuários no D7 têm 3x mais probabilidade de responder. Implementar com Typeform → Supabase.',
+      impact: 'Dados de NPS mais precisos + identificação precoce de risco de churn', effort: 'low', priority: 2, category: 'retention'
+    },
+    {
+      id: 'r3', title: 'Dashboard de uso por feature',
+      body: 'Identificar features com <20% adoção. Features não usadas = risco de churn. Priorizar onboarding.',
+      impact: 'Reduzir churn 15-20% nos primeiros 30 dias', effort: 'medium', priority: 3, category: 'product'
+    }
+  ],
+  auditTrail: [
+    { id: 'audit-1', title: 'Aprovou: Email resgate para D7 trials', decided_by: 'Roberto', decision: 'approved', decided_at: new Date(Date.now() - 86400000).toISOString(), result: '3 conversões (+$291 MRR)', category: 'growth' },
+    { id: 'audit-2', title: 'Rejeitou: Contratação SDR externo', decided_by: 'Roberto', decision: 'rejected', decided_at: new Date(Date.now() - 172800000).toISOString(), result: 'Manteve inbound', category: 'team' },
+    { id: 'audit-3', title: 'Aprovou: Integração Zapier + GHL', decided_by: 'Roberto', decision: 'approved', decided_at: new Date(Date.now() - 259200000).toISOString(), result: 'Automação de 4h/dia economizada', category: 'ops' },
+  ]
+};
+
+// ============================================================
+// HELPERS
+// ============================================================
+function fmt(n, prefix='$') {
+  if (n >= 1000000) return prefix + (n/1000000).toFixed(1) + 'M';
+  if (n >= 1000) return prefix + (n/1000).toFixed(1) + 'K';
+  return prefix + n.toFixed(0);
+}
+function fmtDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+}
+function timeAgo(iso) {
+  if (!iso) return '';
+  const diff = Date.now() - new Date(iso).getTime();
+  if (diff < 60000) return 'agora';
+  if (diff < 3600000) return Math.floor(diff/60000) + 'min atrás';
+  if (diff < 86400000) return Math.floor(diff/3600000) + 'h atrás';
+  return Math.floor(diff/86400000) + 'd atrás';
+}
+
+async function sendTelegram(text, chatId = ROBERTO_CHAT_ID) {
+  try {
+    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      })
+    });
+  } catch(e) { console.warn('Telegram:', e.message); }
+}
+
+// ============================================================
+// COMPONENTS
+// ============================================================
+
+function Navbar({ activeTab, setActiveTab, liveMode, lastUpdate }) {
+  const tabs = [
+    { id: 'home', label: '🏠 Home', emoji: '🏠' },
+    { id: 'decisions', label: '⚡ Decisões', emoji: '⚡' },
+    { id: 'alerts', label: '🚨 Alertas', emoji: '🚨' },
+    { id: 'reports', label: '📊 Reports', emoji: '📊' },
+    { id: 'audit', label: '📋 Audit Trail', emoji: '📋' },
+  ];
+  return React.createElement('nav', { className: 'sticky top-0 z-50 border-b border-gray-800', style: {background:'rgba(10,10,10,0.95)', backdropFilter:'blur(10px)'} },
+    React.createElement('div', { className: 'max-w-7xl mx-auto px-4' },
+      React.createElement('div', { className: 'flex items-center justify-between h-14' },
+        React.createElement('div', { className: 'flex items-center gap-3' },
+          React.createElement('span', { className: 'text-xl font-black text-orange-500' }, '⚔️'),
+          React.createElement('div', null,
+            React.createElement('div', { className: 'font-black text-sm text-white leading-tight' }, 'WAR ROOM'),
+            React.createElement('div', { className: 'text-xs text-gray-500 leading-tight' }, 'Smart Resolutions')
+          )
+        ),
+        React.createElement('div', { className: 'hidden md:flex items-center gap-1' },
+          tabs.map(t =>
+            React.createElement('button', {
+              key: t.id,
+              onClick: () => setActiveTab(t.id),
+              className: `px-3 py-1.5 rounded-lg text-sm font-medium transition-all ${activeTab === t.id ? 'tab-active' : 'tab-inactive'}`
+            }, t.label)
+          )
+        ),
+        React.createElement('div', { className: 'flex items-center gap-3' },
+          React.createElement('div', { className: 'flex items-center gap-1.5' },
+            React.createElement('div', { className: 'realtime-dot' }),
+            React.createElement('span', { className: 'text-xs text-gray-500' }, liveMode ? 'Live' : 'Demo')
+          ),
+          React.createElement('div', { className: 'text-xs text-gray-600 font-mono hidden md:block' },
+            lastUpdate ? timeAgo(lastUpdate) : '—'
+          )
+        )
+      )
+    )
+  );
+}
+
+function KPICard({ label, value, sub, trend, icon, color='orange', critical=false }) {
+  const colors = {
+    orange: 'text-orange-500', green: 'text-green-500', red: 'text-red-500', blue: 'text-blue-400', yellow: 'text-yellow-400'
+  };
+  const borders = {
+    orange: 'border-orange-900', green: 'border-green-900', red: 'border-red-900', blue: 'border-blue-900', yellow: 'border-yellow-900'
+  };
+  return React.createElement('div', {
+    className: `card rounded-xl p-4 ${critical ? 'glow-red border-red-900/50' : ''} card-hover cursor-default`
+  },
+    React.createElement('div', { className: 'flex items-start justify-between mb-2' },
+      React.createElement('span', { className: 'text-lg' }, icon),
+      trend !== undefined && React.createElement('span', {
+        className: `text-xs font-semibold px-1.5 py-0.5 rounded ${trend >= 0 ? 'badge-success' : 'badge-critical'}`
+      }, (trend >= 0 ? '↑' : '↓') + ' ' + Math.abs(trend) + '%')
+    ),
+    React.createElement('div', { className: `text-2xl font-black ${colors[color]} leading-tight` }, value),
+    React.createElement('div', { className: 'text-xs text-gray-400 mt-0.5 font-medium' }, label),
+    sub && React.createElement('div', { className: 'text-xs text-gray-600 mt-1' }, sub)
+  );
+}
+
+function ChartCard({ title, children }) {
+  return React.createElement('div', { className: 'card rounded-xl p-4' },
+    React.createElement('div', { className: 'text-sm font-semibold text-gray-300 mb-4' }, title),
+    children
+  );
+}
+
+function DecisionCard({ d, onDecide }) {
+  const priorityClass = { critical:'priority-critical', high:'priority-high', medium:'priority-medium', low:'priority-low' };
+  const categoryColors = { growth:'badge-success', revenue:'badge-info', retention:'badge-warning', product:'badge-info' };
+  const [deciding, setDeciding] = useState(null);
+
+  const handleDecide = async (action) => {
+    setDeciding(action);
+    await onDecide(d.id, action);
+    setDeciding(null);
+  };
+
+  return React.createElement('div', {
+    className: `card rounded-xl p-5 ${priorityClass[d.priority] || 'priority-medium'} slide-in card-hover`
+  },
+    React.createElement('div', { className: 'flex items-start justify-between mb-3' },
+      React.createElement('div', { className: 'flex items-center gap-2 flex-wrap' },
+        React.createElement('span', { className: `text-xs font-semibold px-2 py-0.5 rounded-full ${categoryColors[d.category] || 'badge-info'}` }, d.category),
+        React.createElement('span', { className: 'text-xs text-gray-500' }, d.agent + ' • ' + timeAgo(d.created_at))
+      ),
+      React.createElement('span', { className: `text-xs font-bold uppercase ${d.priority === 'critical' ? 'text-red-400' : d.priority === 'high' ? 'text-orange-400' : 'text-yellow-400'}` }, d.priority)
+    ),
+    React.createElement('h3', { className: 'font-bold text-white text-base mb-3 leading-snug' }, d.title),
+    React.createElement('div', { className: 'space-y-2 mb-4' },
+      React.createElement('div', { className: 'bg-gray-900/50 rounded-lg p-3' },
+        React.createElement('div', { className: 'text-xs text-gray-500 font-semibold uppercase tracking-wide mb-1' }, 'Contexto'),
+        React.createElement('div', { className: 'text-sm text-gray-300' }, d.context)
+      ),
+      React.createElement('div', { className: 'bg-orange-900/10 border border-orange-900/30 rounded-lg p-3' },
+        React.createElement('div', { className: 'text-xs text-orange-400 font-semibold uppercase tracking-wide mb-1' }, '🤖 Recomendação Jaspion'),
+        React.createElement('div', { className: 'text-sm text-gray-200' }, d.recommendation)
+      ),
+      d.impact && React.createElement('div', { className: 'flex gap-4' },
+        React.createElement('div', { className: 'flex-1 bg-green-900/10 rounded-lg p-2.5' },
+          React.createElement('div', { className: 'text-xs text-green-400 font-semibold mb-0.5' }, '📈 Impacto'),
+          React.createElement('div', { className: 'text-xs text-gray-300' }, d.impact)
+        ),
+        d.risk && React.createElement('div', { className: 'flex-1 bg-yellow-900/10 rounded-lg p-2.5' },
+          React.createElement('div', { className: 'text-xs text-yellow-400 font-semibold mb-0.5' }, '⚠️ Risco'),
+          React.createElement('div', { className: 'text-xs text-gray-300' }, d.risk)
+        )
+      )
+    ),
+    React.createElement('div', { className: 'flex gap-2' },
+      React.createElement('button', {
+        onClick: () => handleDecide('approved'),
+        disabled: !!deciding,
+        className: 'flex-1 btn-approve text-white font-bold py-2.5 rounded-lg text-sm transition-all disabled:opacity-50'
+      }, deciding === 'approved' ? '⏳ Executando...' : '✅ APROVAR'),
+      React.createElement('button', {
+        onClick: () => handleDecide('rejected'),
+        disabled: !!deciding,
+        className: 'flex-1 btn-reject text-white font-bold py-2.5 rounded-lg text-sm transition-all disabled:opacity-50'
+      }, deciding === 'rejected' ? '⏳...' : '❌ REJEITAR'),
+      React.createElement('button', {
+        onClick: () => handleDecide('info_requested'),
+        disabled: !!deciding,
+        className: 'px-4 py-2.5 rounded-lg text-sm font-bold bg-gray-800 text-gray-300 hover:bg-gray-700 transition-all disabled:opacity-50'
+      }, '❓')
+    )
+  );
+}
+
+function AlertCard({ alert, onAck }) {
+  const typeStyle = { critical:'badge-critical glow-red', warning:'badge-warning', info:'badge-info' };
+  const icons = { critical:'🚨', warning:'⚠️', info:'ℹ️' };
+  return React.createElement('div', { className: `card rounded-xl p-4 ${alert.type === 'critical' ? 'border-red-900/50' : ''} slide-in` },
+    React.createElement('div', { className: 'flex items-start gap-3' },
+      React.createElement('span', { className: 'text-lg mt-0.5' }, icons[alert.type] || '📢'),
+      React.createElement('div', { className: 'flex-1 min-w-0' },
+        React.createElement('div', { className: 'flex items-center gap-2 mb-1' },
+          React.createElement('span', { className: `text-xs font-semibold px-1.5 py-0.5 rounded ${typeStyle[alert.type]}` }, alert.type.toUpperCase()),
+          React.createElement('span', { className: 'text-xs text-gray-500' }, timeAgo(alert.created_at))
+        ),
+        React.createElement('div', { className: 'font-semibold text-white text-sm mb-1' }, alert.title),
+        React.createElement('div', { className: 'text-xs text-gray-400' }, alert.message)
+      ),
+      alert.status === 'active' && React.createElement('button', {
+        onClick: () => onAck(alert.id),
+        className: 'text-xs px-2 py-1 rounded bg-gray-800 text-gray-400 hover:bg-gray-700 whitespace-nowrap'
+      }, 'ACK')
+    )
+  );
+}
+
+function RecommendationCard({ rec }) {
+  const effortColors = { low: 'badge-success', medium: 'badge-warning', high: 'badge-critical' };
+  return React.createElement('div', { className: 'card rounded-xl p-4 card-hover' },
+    React.createElement('div', { className: 'flex items-start justify-between mb-2' },
+      React.createElement('div', { className: 'flex items-center gap-2' },
+        React.createElement('span', { className: 'text-orange-500 font-black text-sm' }, '#' + rec.priority),
+        React.createElement('span', { className: `text-xs px-1.5 py-0.5 rounded ${effortColors[rec.effort] || 'badge-info'}` }, rec.effort + ' effort')
+      ),
+      React.createElement('span', { className: 'text-xs text-gray-500' }, rec.category)
+    ),
+    React.createElement('div', { className: 'font-semibold text-white text-sm mb-1' }, rec.title),
+    React.createElement('div', { className: 'text-xs text-gray-400 mb-2' }, rec.body),
+    rec.impact && React.createElement('div', { className: 'text-xs text-green-400 font-medium' }, '📈 ' + rec.impact)
+  );
+}
+
+function AuditRow({ item }) {
+  return React.createElement('div', { className: 'flex items-center gap-3 py-3 border-b border-gray-900 last:border-0' },
+    React.createElement('span', { className: `text-lg` }, item.decision === 'approved' ? '✅' : '❌'),
+    React.createElement('div', { className: 'flex-1 min-w-0' },
+      React.createElement('div', { className: 'text-sm font-medium text-gray-200 truncate' }, item.title),
+      item.result && React.createElement('div', { className: 'text-xs text-gray-500 mt-0.5' }, 'Resultado: ' + item.result)
+    ),
+    React.createElement('div', { className: 'text-right' },
+      React.createElement('div', { className: `text-xs font-semibold ${item.decision === 'approved' ? 'text-green-400' : 'text-red-400'}` }, item.decision === 'approved' ? 'APROVADO' : 'REJEITADO'),
+      React.createElement('div', { className: 'text-xs text-gray-600' }, fmtDate(item.decided_at))
+    )
+  );
+}
+
+// ============================================================
+// CUSTOM CHART TOOLTIP
+// ============================================================
+function CustomTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  return React.createElement('div', { style: { background:'#111', border:'1px solid #333', borderRadius:'8px', padding:'10px 14px' } },
+    React.createElement('div', { style: { fontSize:'11px', color:'#9ca3af', marginBottom:'6px', fontWeight:600 } }, label),
+    payload.map((p, i) =>
+      React.createElement('div', { key: i, style: { fontSize:'12px', color: p.color, fontWeight:700 } },
+        p.name + ': ' + (p.name === 'MRR' || p.name === 'Revenue' ? '$' + p.value.toLocaleString() : p.value + (p.name === 'Engagement' ? '%' : ''))
+      )
+    )
+  );
+}
+
+// ============================================================
+// DAILY REPORT GENERATOR
+// ============================================================
+function generateReport(metrics, decisions) {
+  const now = new Date().toLocaleString('pt-BR', { timeZone: 'America/New_York' });
+  const approved = decisions.filter(d => d.status === 'approved').length;
+  const pending = decisions.filter(d => d.status === 'pending').length;
+
+  return `
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><style>
+body{font-family:Inter,sans-serif;background:#0a0a0a;color:#e5e7eb;padding:40px;max-width:800px;margin:0 auto}
+h1{color:#f97316;font-size:28px;margin-bottom:4px}
+h2{color:#f97316;font-size:18px;margin-top:32px;margin-bottom:16px;border-bottom:1px solid #1f1f1f;padding-bottom:8px}
+.kpi-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:32px}
+.kpi{background:#111;border:1px solid #1f1f1f;border-radius:12px;padding:16px}
+.kpi-value{font-size:28px;font-weight:900;color:#f97316}
+.kpi-label{font-size:12px;color:#9ca3af;margin-top:4px}
+.recommendation{background:#111;border:1px solid #1f1f1f;border-left:3px solid #f97316;border-radius:8px;padding:16px;margin-bottom:12px}
+.badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600}
+.green{background:rgba(34,197,94,0.15);color:#22c55e}
+.orange{background:rgba(249,115,22,0.15);color:#f97316}
+footer{margin-top:40px;color:#4b5563;font-size:11px;text-align:center}
+</style></head>
+<body>
+<h1>⚔️ WAR ROOM — Daily Brief</h1>
+<p style="color:#6b7280;font-size:13px">${now} ET · Smart Resolutions</p>
+
+<h2>📊 KPIs do Dia</h2>
+<div class="kpi-grid">
+  <div class="kpi"><div class="kpi-value">$${metrics.mrr?.toLocaleString()}</div><div class="kpi-label">MRR</div></div>
+  <div class="kpi"><div class="kpi-value">${metrics.signups_today}</div><div class="kpi-label">Signups hoje</div></div>
+  <div class="kpi"><div class="kpi-value">${metrics.churn_rate}%</div><div class="kpi-label">Churn diário</div></div>
+  <div class="kpi"><div class="kpi-value">${metrics.nps}</div><div class="kpi-label">NPS</div></div>
+  <div class="kpi"><div class="kpi-value">${metrics.uptime}%</div><div class="kpi-label">Uptime</div></div>
+  <div class="kpi"><div class="kpi-value">$${metrics.revenue_today?.toLocaleString()}</div><div class="kpi-label">Revenue hoje</div></div>
+</div>
+
+<h2>🎯 Decisões</h2>
+<p><span class="badge green">${approved} aprovadas</span>&nbsp;<span class="badge orange">${pending} pendentes</span></p>
+
+<h2>🤖 Recomendação #1 — Jaspion</h2>
+<div class="recommendation">
+  <strong>Sequência de resgate para trials D14+</strong>
+  <p style="color:#9ca3af;font-size:13px;margin-top:8px">Enviar email personalizado + oferta 20% desconto no D14. Implementar em 1h com GHL. Estimativa: +2-3 conversões/semana.</p>
+</div>
+
+<footer>Gerado por Jaspion · WAR ROOM Smart Resolutions · ${now}</footer>
+</body>
+</html>
+  `;
+}
+
+// ============================================================
+// MAIN APP
+// ============================================================
+function App() {
+  const [activeTab, setActiveTab] = useState('home');
+  const [liveMode, setLiveMode] = useState(false);
+  const [lastUpdate, setLastUpdate] = useState(null);
+  const [metrics, setMetrics] = useState(MOCK.metrics);
+  const [daily, setDaily] = useState(MOCK.daily);
+  const [decisions, setDecisions] = useState(MOCK.decisions);
+  const [alerts, setAlerts] = useState(MOCK.alerts);
+  const [recommendations, setRecommendations] = useState(MOCK.recommendations);
+  const [auditTrail, setAuditTrail] = useState(MOCK.auditTrail);
+  const [notification, setNotification] = useState(null);
+  const [reportView, setReportView] = useState(null);
+
+  const showNotification = (msg, type='success') => {
+    setNotification({ msg, type });
+    setTimeout(() => setNotification(null), 4000);
+  };
+
+  // Tentar Supabase
+  const loadFromSupabase = useCallback(async () => {
+    try {
+      const { data: m } = await sb.from('wr_metrics').select('*').order('ts', { ascending: false }).limit(1);
+      if (m?.length) {
+        setMetrics(m[0]);
+        setLiveMode(true);
+      }
+      const { data: d } = await sb.from('wr_decisions').select('*').eq('status', 'pending').order('created_at', { ascending: false });
+      if (d?.length) setDecisions(d);
+
+      const { data: al } = await sb.from('wr_alerts').select('*').eq('status', 'active').order('created_at', { ascending: false });
+      if (al?.length) setAlerts(al);
+
+      const { data: rec } = await sb.from('wr_recommendations').select('*').eq('status', 'active').order('priority');
+      if (rec?.length) setRecommendations(rec);
+
+      const { data: audit } = await sb.from('wr_decisions').select('*').neq('status', 'pending').order('decided_at', { ascending: false }).limit(20);
+      if (audit?.length) setAuditTrail(audit);
+
+      const { data: dy } = await sb.from('wr_daily').select('*').order('date', { ascending: true }).limit(7);
+      if (dy?.length) {
+        setDaily(dy.map(r => ({
+          date: new Date(r.date).toLocaleDateString('pt-BR', { weekday: 'short' }),
+          mrr: r.mrr, signups: r.signups, revenue: r.revenue, engagement: r.engagement
+        })));
+      }
+      setLastUpdate(new Date().toISOString());
+    } catch(e) {
+      console.log('Supabase unavailable, using demo data');
+    }
+  }, []);
+
+  useEffect(() => {
+    loadFromSupabase();
+    const interval = setInterval(loadFromSupabase, REFRESH_INTERVAL);
+    return () => clearInterval(interval);
+  }, [loadFromSupabase]);
+
+  const handleDecide = async (id, action) => {
+    const isDemo = id.startsWith('demo-');
+    const d = decisions.find(x => x.id === id);
+    if (!d) return;
+
+    const labels = { approved: '✅ APROVADO', rejected: '❌ REJEITADO', info_requested: '❓ Mais info solicitado' };
+
+    // Atualizar estado local
+    setDecisions(prev => prev.filter(x => x.id !== id));
+    setAuditTrail(prev => [{
+      ...d, decision: action, decided_at: new Date().toISOString(),
+      title: (action === 'approved' ? 'Aprovou: ' : action === 'rejected' ? 'Rejeitou: ' : 'Info: ') + d.title
+    }, ...prev]);
+
+    // Supabase (se live)
+    if (!isDemo) {
+      await sb.from('wr_decisions').update({
+        status: action, decision: action, decided_at: new Date().toISOString(), decided_by: 'Roberto'
+      }).eq('id', id);
+    }
+
+    // Telegram
+    const tgMsg = `⚔️ <b>WAR ROOM — Decisão</b>\n\n<b>${labels[action]}</b>\n📋 ${d.title}\n\n${action === 'approved' ? '🤖 Jaspion executará em instantes.' : action === 'rejected' ? '⏸ Decisão registrada.' : '📋 Enviando mais informações...'}`;
+    await sendTelegram(tgMsg);
+
+    showNotification(`${labels[action]}: "${d.title}"`, action === 'approved' ? 'success' : 'error');
+  };
+
+  const handleAck = async (id) => {
+    const isDemo = id.startsWith('a');
+    setAlerts(prev => prev.map(a => a.id === id ? {...a, status: 'acknowledged'} : a).filter(a => a.status !== 'acknowledged'));
+    if (!isDemo) {
+      await sb.from('wr_alerts').update({ status: 'acknowledged', acknowledged_at: new Date().toISOString(), acknowledged_by: 'Roberto' }).eq('id', id);
+    }
+    showNotification('Alerta confirmado (ACK)', 'info');
+  };
+
+  const generateDailyReport = () => {
+    const html = generateReport(metrics, decisions.concat(auditTrail));
+    setReportView(html);
+  };
+
+  const pendingDecisions = decisions.filter(d => d.status === 'pending');
+  const activeAlerts = alerts.filter(a => a.status === 'active');
+  const criticalAlerts = activeAlerts.filter(a => a.type === 'critical');
+
+  // ======== TABS ========
+
+  const HomeTab = () => React.createElement('div', { className: 'space-y-6' },
+    // KPIs Grid
+    React.createElement('div', { className: 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3' },
+      React.createElement(KPICard, { icon:'💰', label:'MRR', value: fmt(metrics.mrr), sub: 'ARR: ' + fmt(metrics.arr), trend: 3.2, color:'orange' }),
+      React.createElement(KPICard, { icon:'👤', label:'Signups hoje', value: metrics.signups_today, sub: metrics.signups_7d + ' essa semana', trend: 16, color:'green' }),
+      React.createElement(KPICard, { icon:'📉', label:'Churn diário', value: metrics.churn_rate + '%', sub: 'Target: <2%', trend: metrics.churn_rate > 2 ? -metrics.churn_rate : 1, color: metrics.churn_rate > 5 ? 'red' : metrics.churn_rate > 2 ? 'yellow' : 'green', critical: metrics.churn_rate > 5 }),
+      React.createElement(KPICard, { icon:'⭐', label:'NPS', value: metrics.nps, sub: 'Target: 75+', trend: 2, color: metrics.nps >= 70 ? 'green' : 'yellow' }),
+      React.createElement(KPICard, { icon:'🟢', label:'Uptime', value: metrics.uptime + '%', sub: 'SLA: 99%', trend: 0.1, color: metrics.uptime >= 99 ? 'green' : 'red', critical: metrics.uptime < 99 }),
+      React.createElement(KPICard, { icon:'💵', label:'Revenue hoje', value: fmt(metrics.revenue_today), sub: 'Semana: ' + fmt(metrics.revenue_7d), trend: 5, color:'orange' })
+    ),
+
+    // Charts Row
+    React.createElement('div', { className: 'grid grid-cols-1 md:grid-cols-2 gap-4' },
+      React.createElement(ChartCard, { title: '📈 MRR — Últimos 7 dias' },
+        React.createElement(ResponsiveContainer, { width:'100%', height:200 },
+          React.createElement(AreaChart, { data: daily },
+            React.createElement('defs', null,
+              React.createElement('linearGradient', { id:'mrrGrad', x1:'0', y1:'0', x2:'0', y2:'1' },
+                React.createElement('stop', { offset:'5%', stopColor:'#f97316', stopOpacity:0.4 }),
+                React.createElement('stop', { offset:'95%', stopColor:'#f97316', stopOpacity:0 })
+              )
+            ),
+            React.createElement(CartesianGrid, { strokeDasharray:'3 3', stroke:'#1f1f1f' }),
+            React.createElement(XAxis, { dataKey:'date', tick:{fill:'#6b7280', fontSize:11}, axisLine:false, tickLine:false }),
+            React.createElement(YAxis, { tick:{fill:'#6b7280', fontSize:11}, axisLine:false, tickLine:false, tickFormatter: v => '$' + (v/1000).toFixed(0) + 'K' }),
+            React.createElement(Tooltip, { content: React.createElement(CustomTooltip) }),
+            React.createElement(Area, { type:'monotone', dataKey:'mrr', name:'MRR', stroke:'#f97316', strokeWidth:2, fill:'url(#mrrGrad)' })
+          )
+        )
+      ),
+      React.createElement(ChartCard, { title: '👤 Signups — Últimos 7 dias' },
+        React.createElement(ResponsiveContainer, { width:'100%', height:200 },
+          React.createElement(BarChart, { data: daily },
+            React.createElement(CartesianGrid, { strokeDasharray:'3 3', stroke:'#1f1f1f' }),
+            React.createElement(XAxis, { dataKey:'date', tick:{fill:'#6b7280', fontSize:11}, axisLine:false, tickLine:false }),
+            React.createElement(YAxis, { tick:{fill:'#6b7280', fontSize:11}, axisLine:false, tickLine:false }),
+            React.createElement(Tooltip, { content: React.createElement(CustomTooltip) }),
+            React.createElement(Bar, { dataKey:'signups', name:'Signups', fill:'#f97316', radius:[4,4,0,0] })
+          )
+        )
+      )
+    ),
+
+    // Engagement Chart
+    React.createElement(ChartCard, { title: '📊 Engagement & Revenue — Últimos 7 dias' },
+      React.createElement(ResponsiveContainer, { width:'100%', height:200 },
+        React.createElement(LineChart, { data: daily },
+          React.createElement(CartesianGrid, { strokeDasharray:'3 3', stroke:'#1f1f1f' }),
+          React.createElement(XAxis, { dataKey:'date', tick:{fill:'#6b7280', fontSize:11}, axisLine:false, tickLine:false }),
+          React.createElement(YAxis, { yAxisId:'left', tick:{fill:'#6b7280', fontSize:11}, axisLine:false, tickLine:false }),
+          React.createElement(YAxis, { yAxisId:'right', orientation:'right', tick:{fill:'#6b7280', fontSize:11}, axisLine:false, tickLine:false, tickFormatter: v => '$' + v }),
+          React.createElement(Tooltip, { content: React.createElement(CustomTooltip) }),
+          React.createElement(Legend, { wrapperStyle:{fontSize:'12px', color:'#9ca3af'} }),
+          React.createElement(Line, { yAxisId:'left', type:'monotone', dataKey:'engagement', name:'Engagement', stroke:'#60a5fa', strokeWidth:2, dot:false }),
+          React.createElement(Line, { yAxisId:'right', type:'monotone', dataKey:'revenue', name:'Revenue', stroke:'#22c55e', strokeWidth:2, dot:false })
+        )
+      )
+    ),
+
+    // Quick Status Row
+    React.createElement('div', { className: 'grid grid-cols-1 md:grid-cols-3 gap-4' },
+      React.createElement('div', { className: 'card rounded-xl p-4' },
+        React.createElement('div', { className: 'text-sm font-semibold text-gray-300 mb-3' }, '⚡ Decisões Pendentes'),
+        pendingDecisions.length === 0
+          ? React.createElement('div', { className: 'text-sm text-gray-500' }, 'Nenhuma decisão pendente ✅')
+          : React.createElement('div', { className: 'space-y-2' },
+              pendingDecisions.slice(0,3).map(d =>
+                React.createElement('div', { key: d.id, className: 'text-sm text-gray-300 flex items-center gap-2' },
+                  React.createElement('span', { className: 'text-orange-500' }, '•'),
+                  React.createElement('span', { className: 'truncate' }, d.title)
+                )
+              ),
+              pendingDecisions.length > 3 && React.createElement('div', { className: 'text-xs text-gray-500' }, '+ ' + (pendingDecisions.length - 3) + ' mais')
+            )
+      ),
+      React.createElement('div', { className: 'card rounded-xl p-4' },
+        React.createElement('div', { className: 'text-sm font-semibold text-gray-300 mb-3' }, '🚨 Alertas Ativos'),
+        activeAlerts.length === 0
+          ? React.createElement('div', { className: 'text-sm text-gray-500' }, 'Sistema limpo ✅')
+          : React.createElement('div', { className: 'space-y-2' },
+              activeAlerts.slice(0,3).map(a =>
+                React.createElement('div', { key: a.id, className: 'text-sm flex items-center gap-2' },
+                  React.createElement('span', null, a.type === 'critical' ? '🔴' : a.type === 'warning' ? '🟡' : 'ℹ️'),
+                  React.createElement('span', { className: 'text-gray-300 truncate' }, a.title)
+                )
+              )
+            )
+      ),
+      React.createElement('div', { className: 'card rounded-xl p-4' },
+        React.createElement('div', { className: 'text-sm font-semibold text-gray-300 mb-3' }, '🤖 Top Recomendação'),
+        recommendations.length > 0
+          ? React.createElement('div', null,
+              React.createElement('div', { className: 'text-sm font-medium text-orange-400' }, recommendations[0].title),
+              React.createElement('div', { className: 'text-xs text-gray-400 mt-1' }, recommendations[0].impact),
+              React.createElement('div', { className: `text-xs mt-2 inline-block px-2 py-0.5 rounded ${recommendations[0].effort === 'low' ? 'badge-success' : 'badge-warning'}` }, recommendations[0].effort + ' effort')
+            )
+          : React.createElement('div', { className: 'text-sm text-gray-500' }, 'Sem recomendações pendentes')
+      )
+    )
+  );
+
+  const DecisionsTab = () => React.createElement('div', { className: 'space-y-4' },
+    React.createElement('div', { className: 'flex items-center justify-between' },
+      React.createElement('h2', { className: 'font-bold text-lg text-white' }, '⚡ Decision Center'),
+      React.createElement('span', { className: 'text-sm text-gray-500' }, pendingDecisions.length + ' pendente(s)')
+    ),
+    pendingDecisions.length === 0
+      ? React.createElement('div', { className: 'card rounded-xl p-12 text-center' },
+          React.createElement('div', { className: 'text-4xl mb-3' }, '✅'),
+          React.createElement('div', { className: 'text-gray-400' }, 'Nenhuma decisão pendente. Jaspion está monitorando.')
+        )
+      : pendingDecisions.map(d =>
+          React.createElement(DecisionCard, { key: d.id, d, onDecide: handleDecide })
+        )
+  );
+
+  const AlertsTab = () => React.createElement('div', { className: 'space-y-4' },
+    React.createElement('div', { className: 'flex items-center justify-between' },
+      React.createElement('h2', { className: 'font-bold text-lg text-white' }, '🚨 Alertas'),
+      React.createElement('span', { className: 'text-sm text-gray-500' }, activeAlerts.length + ' ativo(s)')
+    ),
+    activeAlerts.length === 0
+      ? React.createElement('div', { className: 'card rounded-xl p-12 text-center' },
+          React.createElement('div', { className: 'text-4xl mb-3' }, '🟢'),
+          React.createElement('div', { className: 'text-gray-400' }, 'Todos os sistemas operacionais.')
+        )
+      : React.createElement('div', { className: 'space-y-3' },
+          activeAlerts.map(a => React.createElement(AlertCard, { key: a.id, alert: a, onAck: handleAck }))
+        ),
+    recommendations.length > 0 && React.createElement('div', null,
+      React.createElement('h3', { className: 'font-semibold text-gray-300 mt-6 mb-3' }, '💡 Recomendações do Jaspion'),
+      React.createElement('div', { className: 'grid grid-cols-1 md:grid-cols-3 gap-3' },
+        recommendations.map(r => React.createElement(RecommendationCard, { key: r.id, rec: r }))
+      )
+    )
+  );
+
+  const ReportsTab = () => React.createElement('div', { className: 'space-y-4' },
+    React.createElement('h2', { className: 'font-bold text-lg text-white' }, '📊 Reports'),
+    React.createElement('div', { className: 'grid grid-cols-1 md:grid-cols-3 gap-4' },
+      [
+        { title: 'Daily Brief', desc: 'MRR + signups + 1 recomendação. 1 página.', icon: '📋', freq: 'Diário · 10h ET', action: generateDailyReport },
+        { title: 'Weekly Report', desc: 'Full metrics + decisões + ROI. 3 páginas.', icon: '📈', freq: 'Segunda · 15h ET', action: null },
+        { title: 'Monthly Deep Dive', desc: 'Trends + análise profunda. 5+ páginas.', icon: '🔭', freq: '1º dia do mês', action: null }
+      ].map(r =>
+        React.createElement('div', { key: r.title, className: 'card rounded-xl p-5' },
+          React.createElement('div', { className: 'text-3xl mb-3' }, r.icon),
+          React.createElement('div', { className: 'font-bold text-white mb-1' }, r.title),
+          React.createElement('div', { className: 'text-sm text-gray-400 mb-3' }, r.desc),
+          React.createElement('div', { className: 'text-xs text-orange-400 font-medium mb-4' }, r.freq),
+          React.createElement('button', {
+            onClick: r.action || (() => showNotification('Em breve!', 'info')),
+            className: 'w-full btn-orange text-white font-bold py-2 rounded-lg text-sm transition-all'
+          }, 'Gerar Agora')
+        )
+      )
+    ),
+    reportView && React.createElement('div', { className: 'card rounded-xl overflow-hidden' },
+      React.createElement('div', { className: 'flex items-center justify-between p-4 border-b border-gray-800' },
+        React.createElement('div', { className: 'font-semibold text-white' }, '📋 Daily Brief — Preview'),
+        React.createElement('div', { className: 'flex gap-2' },
+          React.createElement('button', {
+            onClick: () => {
+              const blob = new Blob([reportView], { type: 'text/html' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url; a.download = 'daily-brief.html'; a.click();
+            },
+            className: 'text-xs px-3 py-1.5 rounded bg-orange-500 text-white font-semibold'
+          }, '⬇ Download'),
+          React.createElement('button', {
+            onClick: () => setReportView(null),
+            className: 'text-xs px-3 py-1.5 rounded bg-gray-800 text-gray-300'
+          }, '✕ Fechar')
+        )
+      ),
+      React.createElement('iframe', {
+        srcDoc: reportView,
+        style: { width:'100%', height:'500px', border:'none' },
+        title: 'Report Preview'
+      })
+    )
+  );
+
+  const AuditTab = () => React.createElement('div', { className: 'space-y-4' },
+    React.createElement('h2', { className: 'font-bold text-lg text-white' }, '📋 Audit Trail'),
+    React.createElement('div', { className: 'card rounded-xl p-4' },
+      auditTrail.length === 0
+        ? React.createElement('div', { className: 'text-center text-gray-500 py-8' }, 'Nenhuma decisão registrada ainda.')
+        : auditTrail.map(item => React.createElement(AuditRow, { key: item.id, item }))
+    )
+  );
+
+  const tabs = { home: HomeTab, decisions: DecisionsTab, alerts: AlertsTab, reports: ReportsTab, audit: AuditTab };
+  const ActiveTabComponent = tabs[activeTab] || HomeTab;
+
+  return React.createElement('div', { className: 'min-h-screen' },
+    // Navbar
+    React.createElement(Navbar, { activeTab, setActiveTab, liveMode, lastUpdate }),
+
+    // Mobile nav
+    React.createElement('div', { className: 'md:hidden fixed bottom-0 left-0 right-0 z-50 border-t border-gray-800', style:{background:'rgba(10,10,10,0.98)', backdropFilter:'blur(10px)'} },
+      React.createElement('div', { className: 'flex justify-around py-2' },
+        [
+          { id:'home', e:'🏠' }, { id:'decisions', e:'⚡' },
+          { id:'alerts', e:'🚨' }, { id:'reports', e:'📊' }, { id:'audit', e:'📋' }
+        ].map(t =>
+          React.createElement('button', {
+            key: t.id, onClick: () => setActiveTab(t.id),
+            className: `flex flex-col items-center px-4 py-1 ${activeTab === t.id ? 'text-orange-500' : 'text-gray-500'}`
+          },
+            React.createElement('span', { className: 'text-xl' }, t.e),
+            criticalAlerts.length > 0 && t.id === 'alerts'
+              ? React.createElement('div', { className: 'w-2 h-2 bg-red-500 rounded-full mt-0.5' })
+              : null,
+            pendingDecisions.length > 0 && t.id === 'decisions'
+              ? React.createElement('div', { className: 'text-xs text-orange-500 font-bold mt-0.5' }, pendingDecisions.length)
+              : null
+          )
+        )
+      )
+    ),
+
+    // Main content
+    React.createElement('main', { className: 'max-w-7xl mx-auto px-4 py-6 pb-24 md:pb-6' },
+      React.createElement(ActiveTabComponent)
+    ),
+
+    // Notification toast
+    notification && React.createElement('div', {
+      className: `fixed top-4 right-4 z-[100] flex items-center gap-3 px-4 py-3 rounded-xl font-semibold text-sm slide-in shadow-2xl ${notification.type === 'success' ? 'bg-green-900/90 border border-green-700 text-green-300' : notification.type === 'error' ? 'bg-red-900/90 border border-red-700 text-red-300' : 'bg-blue-900/90 border border-blue-700 text-blue-300'}`
+    },
+      React.createElement('span', null, notification.type === 'success' ? '✅' : notification.type === 'error' ? '❌' : 'ℹ️'),
+      React.createElement('span', null, notification.msg)
+    )
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+</script>
+</body>
+</html>

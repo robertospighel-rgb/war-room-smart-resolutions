@@ -1,0 +1,30 @@
+[[redirects]]
+  from = "/war-room"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/war-room/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[build]
+  publish = "."
+  command = "echo 'Static site - no build needed'"
+
+[[headers]]
+  for = "/*"
+    [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    X-Content-Type-Options = "nosniff"
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+  for = "/index.html"
+    [headers.values]
+    Cache-Control = "no-cache"
